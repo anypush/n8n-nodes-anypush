@@ -1,0 +1,81 @@
+/**
+ * The anypush channel address is a capability: anyone who has it can push to the owner's
+ * phone. This module is the only place that turns the credential into a URL, and it never
+ * puts the address into a message.
+ */
+
+const CHANNEL_ORIGIN = 'https://anypush.app/h/';
+
+/**
+ * The node builds every request against this URL. The credential's `authenticate`
+ * function swaps it for the real channel address, so the address never passes
+ * through the node's own code.
+ */
+export const CHANNEL_PLACEHOLDER = `${CHANNEL_ORIGIN}CHANNEL_FROM_CREDENTIAL`;
+
+export const INVALID_ADDRESS_MESSAGE =
+	'The anypush credential does not hold a channel address. Copy the address from the anypush app (https://anypush.app/h/ followed by the token) or paste the token alone.';
+
+const ADDRESS_PATTERN = /^(?:https:\/\/anypush\.app\/h\/)?([a-z2-7]{24,52})\/?$/i;
+
+/** The channel token in an address or bare token, or undefined when the value is neither. */
+export function channelToken(address: unknown): string | undefined {
+	if (typeof address !== 'string') {
+		return undefined;
+	}
+	const match = ADDRESS_PATTERN.exec(address.trim());
+	return match ? match[1].toLowerCase() : undefined;
+}
+
+/** Replaces the placeholder at the start of `url` with the channel address. */
+export function resolveChannelUrl(url: string, address: unknown): string {
+	const token = channelToken(address);
+	if (token === undefined) {
+		throw new Error(INVALID_ADDRESS_MESSAGE);
+	}
+	if (!url.startsWith(CHANNEL_PLACEHOLDER)) {
+		throw new Error('The anypush credential only signs requests to an anypush channel.');
+	}
+	return `${CHANNEL_ORIGIN}${token}${url.slice(CHANNEL_PLACEHOLDER.length)}`;
+}
+
+/** Removes anything that looks like a channel address or token from a text. */
+export function redact(text: string): string {
+	return text
+		.replace(/(anypush\.app\/h\/)[^\s/"'?#]+/gi, '$1[channel]')
+		.replace(/\b[a-z2-7]{24,52}\b/gi, '[redacted]');
+}
+
+/** True when a value would reveal the channel address. */
+function revealsChannel(value: unknown): boolean {
+	return typeof value === 'string' && /anypush\.app\/h\//i.test(value);
+}
+
+/**
+ * The part of an anypush answer that is safe to put in workflow data. The 202 answer's
+ * `status_url` contains the channel address, so it (and any other field that carries
+ * the address) is left out.
+ */
+export function publicAnswer(body: unknown): Record<string, unknown> {
+	let parsed = body;
+	if (typeof body === 'string') {
+		if (body.trim() === '') {
+			return {};
+		}
+		try {
+			parsed = JSON.parse(body);
+		} catch {
+			return {};
+		}
+	}
+	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		return {};
+	}
+	const answer: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+		if (!revealsChannel(value)) {
+			answer[key] = value;
+		}
+	}
+	return answer;
+}

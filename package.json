@@ -1,0 +1,60 @@
+{
+	"name": "n8n-nodes-anypush",
+	"version": "0.1.0",
+	"description": "n8n node for anypush: send push notifications and job exit statuses to an anypush channel on your Android phone",
+	"license": "MIT",
+	"homepage": "https://github.com/anypush/n8n-nodes-anypush#readme",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"anypush",
+		"push notification",
+		"android",
+		"heartbeat"
+	],
+	"author": {
+		"name": "anypush",
+		"email": "noreply@anypush.app"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/anypush/n8n-nodes-anypush.git"
+	},
+	"bugs": {
+		"url": "https://github.com/anypush/n8n-nodes-anypush/issues"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"test": "n8n-node build && node --test test/*.test.mjs",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease"
+	},
+	"files": [
+		"dist",
+		"!dist/tsconfig.tsbuildinfo"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/AnypushChannelApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/Anypush/Anypush.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "^0.58.6",
+		"eslint": "9.39.4",
+		"prettier": "3.8.3",
+		"release-it": "20.2.0",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	}
+}

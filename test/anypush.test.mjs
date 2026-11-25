@@ -1,0 +1,343 @@
+// Runs against the built node in dist/ (npm test builds first). No n8n server, no network:
+// the request helper is replaced by a fake that signs the request with the real
+// credential's authenticate function and answers like anypush would.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { inspect } from 'node:util';
+
+const require = createRequire(import.meta.url);
+const pkg = require('../package.json');
+const { Anypush, USER_AGENT } = require('../dist/nodes/Anypush/Anypush.node.js');
+const { AnypushChannelApi } = require('../dist/credentials/AnypushChannelApi.credentials.js');
+const { INVALID_ADDRESS_MESSAGE } = require('../dist/nodes/Anypush/channel.js');
+const { NodeApiError, NodeOperationError } = require('n8n-workflow');
+
+// A fake token: the right shape, no channel behind it.
+const TOKEN = 'abcdefghijklmnopqrstuvwx';
+const ADDRESS = `https://anypush.app/h/${TOKEN}`;
+const FAKE_NODE = {
+	id: 'node-1',
+	name: 'Anypush',
+	type: 'n8n-nodes-anypush.anypush',
+	typeVersion: 1,
+	position: [0, 0],
+	parameters: {},
+};
+
+const anypush = new Anypush();
+const credential = new AnypushChannelApi();
+
+function assertNoToken(value, label) {
+	const seen = inspect(value, { depth: 30, showHidden: true });
+	assert.ok(!seen.includes(TOKEN), `${label} contains the channel token`);
+}
+
+function json(statusCode, body, headers = {}) {
+	return { statusCode, headers, body };
+}
+
+/** Runs the node's execute() with a fake n8n context. */
+async function run({ params, address = ADDRESS, reply, continueOnFail = false, items }) {
+	const requests = [];
+	const inputItems = items ?? [{ json: {} }];
+	const context = {
+		getInputData: () => inputItems,
+		getNode: () => FAKE_NODE,
+		continueOnFail: () => continueOnFail,
+		getNodeParameter(name, itemIndex, fallback) {
+			const values = Array.isArray(params) ? params[itemIndex] : params;
+			if (name in values) return values[name];
+			if (fallback !== undefined) return fallback;
+			throw new Error(`No parameter ${name}`);
+		},
+		helpers: {
+			async httpRequestWithAuthentication(type, options) {
+				assert.equal(type, 'anypushChannelApi');
+				let signed;
+				try {
+					signed = await credential.authenticate(
+						{ channelToken: address },
+						structuredClone(options),
+					);
+				} catch (error) {
+					// n8n-core wraps whatever fails inside the helper in a NodeApiError.
+					throw new NodeApiError(FAKE_NODE, error);
+				}
+				requests.push(signed);
+				return reply(signed);
+			},
+		},
+	};
+	let output;
+	let error;
+	try {
+		output = await anypush.execute.call(context);
+	} catch (thrown) {
+		error = thrown;
+	}
+	return { requests, output, error };
+}
+
+const SEND = { operation: 'sendMessage', message: 'Backup failed on nas' };
+const ACCEPTED = json(202, {
+	id: 1042,
+	duplicate: false,
+	status_url: `${ADDRESS}/messages/1042`,
+});
+
+test('description: one node, one credential tested without a request, two operations', () => {
+	const { description } = anypush;
+	assert.equal(description.name, 'anypush');
+	assert.equal(description.version, 1);
+	assert.equal(description.usableAsTool, true);
+	assert.deepEqual(description.credentials, [
+		{ name: 'anypushChannelApi', required: true, testedBy: 'anypushChannelAddress' },
+	]);
+	const operation = description.properties.find((p) => p.name === 'operation');
+	assert.deepEqual(operation.options.map((o) => o.value).sort(), [
+		'reportJobStatus',
+		'sendMessage',
+	]);
+	const priority = description.properties.find((p) => p.name === 'priority');
+	assert.deepEqual(
+		priority.options.map((o) => o.value),
+		['low', 'normal', 'high'],
+	);
+	assert.equal(typeof anypush.methods.credentialTest.anypushChannelAddress, 'function');
+});
+
+test('credential: one password field', () => {
+	assert.equal(credential.name, 'anypushChannelApi');
+	assert.equal(credential.properties.length, 1);
+	assert.equal(credential.properties[0].typeOptions.password, true);
+	assert.equal(credential.test, undefined);
+});
+
+test('User-Agent carries the package version', () => {
+	assert.equal(USER_AGENT, `anypush-n8n/${pkg.version}`);
+});
+
+test('authenticate accepts the address or the bare token, and nothing else', async () => {
+	const placeholder = 'https://anypush.app/h/CHANNEL_FROM_CREDENTIAL';
+	for (const value of [ADDRESS, `${ADDRESS}/`, `  ${TOKEN}\n`, TOKEN.toUpperCase()]) {
+		const signed = await credential.authenticate(
+			{ channelToken: value },
+			{ url: `${placeholder}/7` },
+		);
+		assert.equal(signed.url, `${ADDRESS}/7`);
+	}
+	for (const value of [
+		'',
+		'http://anypush.app/h/' + TOKEN,
+		'https://example.com/h/' + TOKEN,
+		TOKEN + '1',
+		'abc',
+	]) {
+		await assert.rejects(
+			credential.authenticate({ channelToken: value }, { url: placeholder }),
+			(error) => {
+				assert.equal(error.message, INVALID_ADDRESS_MESSAGE);
+				assertNoToken(error, 'invalid-address error');
+				return true;
+			},
+		);
+	}
+	await assert.rejects(
+		credential.authenticate({ channelToken: ADDRESS }, { url: 'https://example.com/' }),
+		/only signs requests to an anypush channel/,
+	);
+});
+
+test('credential test checks the shape and sends nothing', async () => {
+	const check = anypush.methods.credentialTest.anypushChannelAddress;
+	const ok = await check.call({}, { data: { channelToken: ADDRESS } });
+	assert.equal(ok.status, 'OK');
+	const bad = await check.call({}, { data: { channelToken: 'https://example.com/' } });
+	assert.equal(bad.status, 'Error');
+	assert.equal(bad.message, INVALID_ADDRESS_MESSAGE);
+});
+
+test('Send Message posts JSON to the channel and leaves the address out of the output', async () => {
+	const { requests, output, error } = await run({
+		params: {
+			...SEND,
+			title: 'nightly-backup',
+			priority: 'high',
+			options: { url: 'https://example.com/logs/42', idempotencyKey: 'backup-2026-11-25' },
+		},
+		reply: () => ACCEPTED,
+	});
+	assert.equal(error, undefined);
+	assert.equal(requests.length, 1);
+	const [request] = requests;
+	assert.equal(request.method, 'POST');
+	assert.equal(request.url, ADDRESS);
+	assert.equal(request.json, true);
+	assert.deepEqual(request.body, {
+		message: 'Backup failed on nas',
+		title: 'nightly-backup',
+		priority: 'high',
+		url: 'https://example.com/logs/42',
+	});
+	assert.equal(request.headers['User-Agent'], `anypush-n8n/${pkg.version}`);
+	assert.equal(request.headers['Idempotency-Key'], 'backup-2026-11-25');
+	assert.equal(request.returnFullResponse, true);
+	assert.equal(request.ignoreHttpStatusErrors, true);
+	assert.deepEqual(output, [[{ json: { id: 1042, duplicate: false }, pairedItem: { item: 0 } }]]);
+	assertNoToken(output, 'output');
+});
+
+test('Send Message leaves out empty optional fields', async () => {
+	const { requests } = await run({
+		params: { ...SEND, title: '', options: {} },
+		reply: () => ACCEPTED,
+	});
+	assert.deepEqual(requests[0].body, { message: 'Backup failed on nas', priority: 'normal' });
+	assert.equal(requests[0].headers['Idempotency-Key'], undefined);
+});
+
+test('Send Message checks the message and the URL before sending', async () => {
+	for (const params of [
+		{ ...SEND, message: '   ' },
+		{ ...SEND, options: { url: 'ftp://example.com/x' } },
+		{ ...SEND, priority: 'urgent' },
+	]) {
+		const { requests, error } = await run({ params, reply: () => ACCEPTED });
+		assert.equal(requests.length, 0);
+		assert.ok(error instanceof NodeOperationError, error?.message);
+	}
+});
+
+test('Report Job Status posts to /<status> with the log as plain text', async () => {
+	const { requests, output } = await run({
+		params: { operation: 'reportJobStatus', status: 3, log: 'rsync: connection refused' },
+		reply: () => json(202, { id: 7, duplicate: false }),
+	});
+	assert.equal(requests[0].url, `${ADDRESS}/3`);
+	assert.equal(requests[0].body, 'rsync: connection refused');
+	assert.equal(requests[0].headers['Content-Type'], 'text/plain; charset=utf-8');
+	assert.equal(requests[0].json, false);
+	assert.deepEqual(output[0][0].json, { id: 7, duplicate: false });
+
+	const heartbeat = await run({
+		params: { operation: 'reportJobStatus', status: 0, log: '' },
+		reply: () => json(200, ''),
+	});
+	assert.equal(heartbeat.requests[0].url, `${ADDRESS}/0`);
+	assert.equal(heartbeat.requests[0].body, undefined);
+	assert.deepEqual(heartbeat.output[0][0].json, {});
+
+	const fromExpression = await run({
+		params: { operation: 'reportJobStatus', status: '255', log: '' },
+		reply: () => json(202, '{}'),
+	});
+	assert.equal(fromExpression.requests[0].url, `${ADDRESS}/255`);
+});
+
+test('Report Job Status refuses a status outside 0 to 255', async () => {
+	for (const status of [-1, 256, 1.5, 'abc']) {
+		const { requests, error } = await run({
+			params: { operation: 'reportJobStatus', status, log: '' },
+			reply: () => json(202, {}),
+		});
+		assert.equal(requests.length, 0);
+		assert.ok(error instanceof NodeOperationError);
+		assert.match(error.message, /0 to 255/);
+	}
+});
+
+const REFUSALS = [
+	[404, {}, {}, /No anypush channel at this address/],
+	[409, {}, {}, /does not take job statuses/],
+	[413, {}, {}, /too large/],
+	[
+		422,
+		{ code: 'app_message_invalid', message: 'The message is required.' },
+		{},
+		/refused the message/,
+	],
+	[429, {}, { 'retry-after': '30' }, /Too many messages/],
+	[503, {}, { 'retry-after': '5' }, /briefly unavailable/],
+	[500, {}, {}, /HTTP status 500/],
+];
+
+test('refusals become NodeApiErrors with clear messages and no address', async () => {
+	for (const [statusCode, body, headers, pattern] of REFUSALS) {
+		const { error } = await run({ params: SEND, reply: () => json(statusCode, body, headers) });
+		assert.ok(error instanceof NodeApiError, `${statusCode}: ${error}`);
+		assert.match(error.message, pattern);
+		assert.equal(error.httpCode, String(statusCode));
+		assertNoToken(error, `${statusCode} error`);
+	}
+	const { error: invalid } = await run({
+		params: SEND,
+		reply: () => json(422, { code: 'app_message_invalid', message: 'The message is required.' }),
+	});
+	assert.equal(invalid.description, 'The message is required.');
+	const { error: limited } = await run({
+		params: SEND,
+		reply: () => json(429, {}, { 'retry-after': '30' }),
+	});
+	assert.match(limited.description, /Retry after 30 seconds/);
+});
+
+test('a network failure is reported without the address the request library put in it', async () => {
+	const { error } = await run({
+		params: SEND,
+		reply: (signed) => {
+			const axiosLike = Object.assign(
+				new Error(`connect ECONNREFUSED while posting to ${signed.url}`),
+				{
+					code: 'ECONNREFUSED',
+					isAxiosError: true,
+					config: { url: signed.url, headers: signed.headers },
+				},
+			);
+			throw new NodeApiError(FAKE_NODE, axiosLike);
+		},
+	});
+	assert.ok(error instanceof NodeOperationError);
+	assert.match(error.message, /^Could not reach anypush/);
+	assertNoToken(error, 'network error');
+});
+
+test('a wrong address in the credential is reported without echoing it', async () => {
+	const { error, requests } = await run({
+		params: SEND,
+		address: `https://example.com/h/${TOKEN}`,
+		reply: () => ACCEPTED,
+	});
+	assert.equal(requests.length, 0);
+	assert.ok(error instanceof NodeOperationError);
+	assert.equal(error.message, INVALID_ADDRESS_MESSAGE);
+	assertNoToken(error, 'credential error');
+});
+
+test('continueOnFail turns each failure into an item and goes on', async () => {
+	const answers = [json(404, {}), ACCEPTED, json(429, {}, { 'retry-after': '12' })];
+	const { output, error } = await run({
+		params: [SEND, SEND, SEND],
+		items: [{ json: {} }, { json: {} }, { json: {} }],
+		continueOnFail: true,
+		reply: () => answers.shift(),
+	});
+	assert.equal(error, undefined);
+	assert.equal(output[0].length, 3);
+	assert.equal(output[0][0].json.error, 'No anypush channel at this address');
+	assert.equal(output[0][0].json.httpCode, '404');
+	assert.deepEqual(output[0][0].pairedItem, { item: 0 });
+	assert.deepEqual(output[0][1].json, { id: 1042, duplicate: false });
+	assert.match(output[0][2].json.description, /Retry after 12 seconds/);
+	assertNoToken(output, 'continueOnFail output');
+
+	const network = await run({
+		params: SEND,
+		continueOnFail: true,
+		reply: (signed) => {
+			throw new NodeApiError(FAKE_NODE, new Error(`socket hang up ${signed.url}`));
+		},
+	});
+	assert.match(network.output[0][0].json.error, /^Could not reach anypush/);
+	assertNoToken(network.output, 'continueOnFail network output');
+});
