@@ -188,6 +188,31 @@ test('Send Message posts JSON to the channel and leaves the address out of the o
 	assertNoToken(output, 'output');
 });
 
+test('the output leaves out any field that carries the address or a token, at any depth', async () => {
+	const { output } = await run({
+		params: SEND,
+		reply: () =>
+			json(202, {
+				id: 1,
+				duplicate: false,
+				links: { status: `${ADDRESS}/messages/1` },
+				channel: TOKEN,
+				note: 'kept',
+			}),
+	});
+	assert.deepEqual(output[0][0].json, { id: 1, duplicate: false, note: 'kept' });
+});
+
+test('409 names the check-in channel only for a job status', async () => {
+	const { error } = await run({
+		params: { operation: 'reportJobStatus', status: 1, log: '' },
+		reply: () => json(409, {}),
+	});
+	assert.ok(error instanceof NodeApiError);
+	assert.equal(error.message, 'This anypush channel does not take job statuses');
+	assert.equal(error.httpCode, '409');
+});
+
 test('Send Message leaves out empty optional fields', async () => {
 	const { requests } = await run({
 		params: { ...SEND, title: '', options: {} },
@@ -249,7 +274,7 @@ test('Report Job Status refuses a status outside 0 to 255', async () => {
 
 const REFUSALS = [
 	[404, {}, {}, /No anypush channel at this address/],
-	[409, {}, {}, /does not take job statuses/],
+	[409, {}, {}, /HTTP status 409/],
 	[413, {}, {}, /too large/],
 	[
 		422,

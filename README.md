@@ -3,7 +3,7 @@
 An [n8n](https://n8n.io) community node for [anypush](https://anypush.app): send push notifications, and report
 a job's exit status, from a workflow to an anypush channel on your Android phone.
 
-anypush is an Android app ([Google Play](https://play.google.com/store/apps/details?id=app.anypush), `app.anypush`).
+anypush is an Android app (on Google Play as `app.anypush`).
 You make a channel in the app and copy its address. Free to start, no ads, Android 7 and up. Scripts and webhooks:
 https://anypush.app/webhooks.
 
@@ -67,7 +67,7 @@ Output, one item per input item:
 ```
 
 anypush also answers with a `status_url`. The node leaves it out of the output, because it contains the channel
-address.
+address; it leaves out any other field that carries the address or a token too.
 
 ### Report Job Status
 
@@ -87,14 +87,14 @@ channel does not take job statuses and answers 409.
 
 ## Errors
 
-| anypush answers | The node reports                                                                                                           | Retry? |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- | ------ |
-| 404             | No anypush channel at this address: the address is wrong, or the channel was deleted                                       | no     |
-| 409             | This anypush channel does not take job statuses (a check-in channel)                                                       | no     |
-| 413             | The message is too large for anypush: the whole request may be at most 64 KiB                                              | no     |
-| 422             | anypush refused the message, with anypush's reason (for example "The message is required.")                                | no     |
-| 429             | Too many messages to this anypush channel: 60 a minute per channel, or the app's daily cap; with the `Retry-After` seconds | later  |
-| 503             | anypush is briefly unavailable, with the `Retry-After` seconds                                                             | yes    |
+| anypush answers         | The node reports                                                                                                           | Retry? |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------ |
+| 404                     | No anypush channel at this address: the address is wrong, or the channel was deleted                                       | no     |
+| 409 (Report Job Status) | This anypush channel does not take job statuses (a check-in channel)                                                       | no     |
+| 413                     | The message is too large for anypush: the whole request may be at most 64 KiB                                              | no     |
+| 422                     | anypush refused the message, with anypush's reason (for example "The message is required.")                                | no     |
+| 429                     | Too many messages to this anypush channel: 60 a minute per channel, or the app's daily cap; with the `Retry-After` seconds | later  |
+| 503                     | anypush is briefly unavailable, with the `Retry-After` seconds                                                             | yes    |
 
 The node also checks the fields before it sends: an empty message, a URL that is not http or https, or an exit status
 outside 0 to 255 stops the item without a request.

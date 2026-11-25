@@ -46,15 +46,16 @@ export function redact(text: string): string {
 		.replace(/\b[a-z2-7]{24,52}\b/gi, '[redacted]');
 }
 
-/** True when a value would reveal the channel address. */
+/** True when a value, at any depth, would reveal the channel address or a token. */
 function revealsChannel(value: unknown): boolean {
-	return typeof value === 'string' && /anypush\.app\/h\//i.test(value);
+	const text = JSON.stringify(value) ?? '';
+	return /anypush\.app\/h\//i.test(text) || /\b[a-z2-7]{24,52}\b/i.test(text);
 }
 
 /**
  * The part of an anypush answer that is safe to put in workflow data. The 202 answer's
- * `status_url` contains the channel address, so it (and any other field that carries
- * the address) is left out.
+ * `status_url` contains the channel address, so it is left out, and so is any other field
+ * that carries the address or a token, however deeply nested.
  */
 export function publicAnswer(body: unknown): Record<string, unknown> {
 	let parsed = body;

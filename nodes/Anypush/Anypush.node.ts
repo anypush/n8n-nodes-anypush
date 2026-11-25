@@ -31,6 +31,7 @@ interface ChannelRequest {
 	headers: IDataObject;
 	body?: IDataObject | string;
 	json: boolean;
+	jobStatus: boolean;
 }
 
 function header(headers: IDataObject, name: string): string | undefined {
@@ -63,7 +64,12 @@ function retryHint(headers: IDataObject): string {
 }
 
 /** The error for an answer outside 2xx. Never includes the channel address. */
-function answerError(node: INode, response: IN8nHttpFullResponse, itemIndex: number): NodeApiError {
+function answerError(
+	node: INode,
+	response: IN8nHttpFullResponse,
+	itemIndex: number,
+	jobStatus: boolean,
+): NodeApiError {
 	const { statusCode, headers } = response;
 	let message: string;
 	let description: string;
@@ -74,8 +80,13 @@ function answerError(node: INode, response: IN8nHttpFullResponse, itemIndex: num
 				'The channel address in the credential is wrong, or the channel was deleted. Copy the address from the anypush app again.';
 			break;
 		case 409:
-			message = 'This anypush channel does not take job statuses';
-			description = 'A check-in channel answers 409 to a job status. Use Send Message instead.';
+			if (jobStatus) {
+				message = 'This anypush channel does not take job statuses';
+				description = 'A check-in channel answers 409 to a job status.';
+			} else {
+				message = 'anypush answered with HTTP status 409';
+				description = serverMessage(response.body) ?? 'The request was not accepted.';
+			}
 			break;
 		case 413:
 			message = 'The message is too large for anypush';
@@ -143,7 +154,7 @@ function messageRequest(context: IExecuteFunctions, itemIndex: number): ChannelR
 	if (idempotencyKey !== '') {
 		headers['Idempotency-Key'] = idempotencyKey;
 	}
-	return { path: '', headers, body, json: true };
+	return { path: '', headers, body, json: true, jobStatus: false };
 }
 
 function jobStatusRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
@@ -165,7 +176,7 @@ function jobStatusRequest(context: IExecuteFunctions, itemIndex: number): Channe
 		headers['Content-Type'] = 'text/plain; charset=utf-8';
 		body = log;
 	}
-	return { path: `/${status}`, headers, body, json: false };
+	return { path: `/${status}`, headers, body, json: false, jobStatus: true };
 }
 
 async function postToChannel(
@@ -204,7 +215,7 @@ async function postToChannel(
 	if (response.statusCode >= 200 && response.statusCode < 300) {
 		return publicAnswer(response.body) as IDataObject;
 	}
-	throw answerError(context.getNode(), response, itemIndex);
+	throw answerError(context.getNode(), response, itemIndex, request.jobStatus);
 }
 
 export class Anypush implements INodeType {
