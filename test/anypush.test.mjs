@@ -86,14 +86,12 @@ const ACCEPTED = json(202, {
 	status_url: `${ADDRESS}/messages/1042`,
 });
 
-test('description: one node, one credential tested without a request, four operations', () => {
+test('description: one node, one credential, four operations', () => {
 	const { description } = anypush;
 	assert.equal(description.name, 'anypush');
 	assert.equal(description.version, 1);
 	assert.equal(description.usableAsTool, true);
-	assert.deepEqual(description.credentials, [
-		{ name: 'anypushChannelApi', required: true, testedBy: 'anypushChannelAddress' },
-	]);
+	assert.deepEqual(description.credentials, [{ name: 'anypushChannelApi', required: true }]);
 	const operation = description.properties.find((p) => p.name === 'operation');
 	assert.deepEqual(operation.options.map((o) => o.value).sort(), [
 		'askQuestion',
@@ -106,14 +104,12 @@ test('description: one node, one credential tested without a request, four opera
 		priority.options.map((o) => o.value),
 		['low', 'normal', 'high'],
 	);
-	assert.equal(typeof anypush.methods.credentialTest.anypushChannelAddress, 'function');
 });
 
 test('credential: one password field', () => {
 	assert.equal(credential.name, 'anypushChannelApi');
 	assert.equal(credential.properties.length, 1);
 	assert.equal(credential.properties[0].typeOptions.password, true);
-	assert.equal(credential.test, undefined);
 });
 
 test('User-Agent carries the package version', () => {
@@ -151,13 +147,24 @@ test('authenticate accepts the address or the bare token, and nothing else', asy
 	);
 });
 
-test('credential test checks the shape and sends nothing', async () => {
-	const check = anypush.methods.credentialTest.anypushChannelAddress;
-	const ok = await check.call({}, { data: { channelToken: ADDRESS } });
-	assert.equal(ok.status, 'OK');
-	const bad = await check.call({}, { data: { channelToken: 'https://example.com/' } });
-	assert.equal(bad.status, 'Error');
-	assert.equal(bad.message, INVALID_ADDRESS_MESSAGE);
+test('credential test reads a message status: no effect, and an unknown channel fails it', async () => {
+	const { request, rules } = credential.test;
+	assert.equal(request.method, 'GET');
+	assert.equal(request.ignoreHttpStatusErrors, true);
+	// It goes through authenticate like every request, so the address is put in the URL there.
+	const signed = await credential.authenticate({ channelToken: ADDRESS }, { ...request });
+	assert.equal(signed.url, `${ADDRESS}/messages/1`);
+	assert.equal(rules.length, 1);
+	assert.deepEqual(rules[0].properties.key, 'code');
+	assert.equal(rules[0].type, 'responseSuccessBody');
+	assert.equal(rules[0].properties.value, 'app_channel_unknown');
+	// The rule's message carries no address.
+	assert.doesNotMatch(JSON.stringify(credential.test), new RegExp(TOKEN));
+	// An address that is not a channel address never reaches the network.
+	await assert.rejects(
+		credential.authenticate({ channelToken: 'https://example.com/' }, { ...request }),
+		(error) => error.message === INVALID_ADDRESS_MESSAGE,
+	);
 });
 
 test('Send Message posts JSON to the channel and leaves the address out of the output', async () => {

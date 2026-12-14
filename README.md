@@ -38,9 +38,9 @@ The address is a secret. Anyone who has it can push to your phone. Keep it in th
 an expression, and do not paste it into issues or shared workflows. The node never writes it to its output or its
 error messages.
 
-The credential test checks only the shape of the address. It does not contact anypush, because every request to a
-channel has an effect: a message pushes, and a job status of 0 restarts the channel's "tell me when this goes quiet"
-clock. A wrong or deleted channel shows on the first run as "No anypush channel at this address".
+The credential test reads the status of message 1 on the channel. That has no effect: nothing is sent, nobody is
+notified, and the channel's "tell me when this goes quiet" clock is not touched. An address that is not a channel fails
+the test with "There is no channel at this address"; the address of a real channel passes.
 
 ## Operations
 

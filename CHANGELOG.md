@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The credential has a test request, as n8n's automated review requires: it reads the status of message 1 on the channel, which has no effect (nothing is sent and nobody is notified). A channel address that is not a channel fails the test with a clear message; an address of a real channel passes. Before, the test only checked the shape of the address.
+
 ## 0.2.0
 
 - New operation **Ask a Question**: a question with answers to tap and/or a typed reply, with a wait for the answer, a default answer, an expiry, a callback address and an idempotency key. The answer is in the output.

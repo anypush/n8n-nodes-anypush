@@ -1,12 +1,9 @@
 import type {
-	ICredentialsDecrypted,
-	ICredentialTestFunctions,
 	IDataObject,
 	IExecuteFunctions,
 	IHttpRequestOptions,
 	IN8nHttpFullResponse,
 	INode,
-	INodeCredentialTestResult,
 	INodeExecutionData,
 	INodeType,
 	INodeTypeDescription,
@@ -16,7 +13,6 @@ import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workf
 import { version } from '../../package.json';
 import {
 	CHANNEL_PLACEHOLDER,
-	channelToken,
 	INVALID_ADDRESS_MESSAGE,
 	publicAnswer,
 	redact,
@@ -414,7 +410,6 @@ export class Anypush implements INodeType {
 			{
 				name: 'anypushChannelApi',
 				required: true,
-				testedBy: 'anypushChannelAddress',
 			},
 		],
 		properties: [
@@ -666,27 +661,6 @@ export class Anypush implements INodeType {
 				displayOptions: { show: { operation: ['reportJobStatus'] } },
 			},
 		],
-	};
-
-	methods = {
-		credentialTest: {
-			// anypush has no check that leaves a channel untouched: a message pushes, and a
-			// status of 0 restarts the channel's quiet clock. So the test checks the address
-			// shape only and sends nothing.
-			async anypushChannelAddress(
-				this: ICredentialTestFunctions,
-				credential: ICredentialsDecrypted,
-			): Promise<INodeCredentialTestResult> {
-				if (channelToken(credential.data?.channelToken) === undefined) {
-					return { status: 'Error', message: INVALID_ADDRESS_MESSAGE };
-				}
-				return {
-					status: 'OK',
-					message:
-						'The address has the shape of an anypush channel address. Nothing was sent, so it is not checked online.',
-				};
-			},
-		},
 	};
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
