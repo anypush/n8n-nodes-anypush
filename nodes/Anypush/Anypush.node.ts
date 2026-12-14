@@ -496,7 +496,7 @@ export class Anypush implements INodeType {
 				type: 'string',
 				default: '',
 				description:
-					'One of the answers: it is the answer when the question expires and nobody answered',
+					'One of the answers: it is the answer when the wait runs out or the question expires and nobody answered. Choose the safe one.',
 				displayOptions: { show: { operation: ['askQuestion'] } },
 			},
 			{

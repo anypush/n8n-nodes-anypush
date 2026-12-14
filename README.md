@@ -83,7 +83,7 @@ decided.
 | Title                     | no       | at most 256 characters                                                                          |
 | Answers                   | no\*     | 2 to 8 answers to tap, separated by commas, each at most 32 characters                          |
 | Typed Reply               | no\*     | the person may type an answer, alone or beside the answers to tap                               |
-| Default Answer            | no       | one of the answers: the answer when the question expires and nobody answered                    |
+| Default Answer            | no       | one of the answers: the answer when the wait runs out or the question expires and nobody answered |
 | Expires After             | no       | such as `30m` or `2h`; 24 hours when empty, at most 7 days                                      |
 | Wait (Seconds)            | no       | 0 to 900, default 60; with 0 the node returns at once                                           |
 | Options > Callback URL    | no       | an https address that gets the outcome in a signed POST once the question ends                  |
@@ -99,9 +99,10 @@ Output when someone answered:
 { "id": 2143, "answer": "Deploy", "timed_out": false, "ask": { "status": "answered", "answer": "Deploy" } }
 ```
 
-When the wait runs out, `timed_out` is `true` and there is no `answer` yet: the question stays open on the phone
-until it expires, and **Get Answer** reads it later. A **Default Answer** applies only when the question expires, not
-when the wait runs out. Treat "no answer" as no.
+When the wait runs out, `timed_out` is `true`. With a **Default Answer** the question closes with it: `answer` is the
+default and `ask.answered_via` is `default`, so a timer's answer is told from a person's. Without one there is no
+`answer` yet, the question stays open on the phone until it expires, and **Get Answer** reads it later. Choose the
+safe answer as the default, and treat "no answer" as no.
 
 A wait keeps the execution running. On n8n Cloud your plan's execution time limit applies, and a long wait on a
 busy instance holds a worker. For anything longer than a few minutes, use a Wait of 0 and read the answer later with
