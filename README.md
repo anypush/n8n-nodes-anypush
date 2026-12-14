@@ -1,10 +1,10 @@
 # n8n-nodes-anypush
 
 An [n8n](https://n8n.io) community node for [anypush](https://anypush.app): send push notifications, and report
-a job's exit status, from a workflow to an anypush channel on your Android phone.
+a job's exit status, from a workflow to an anypush channel on your Android phone or iPhone.
 
-anypush is an Android app (on Google Play as `app.anypush`).
-You make a channel in the app and copy its address. Free to start, no ads, Android 7 and up. Scripts and webhooks:
+anypush is an app for Android (on Google Play as `app.anypush`, Android 7 and up) and iPhone (on the App Store,
+iOS 15 and up). You make a channel in the app and copy its address. Free to start, no ads. Scripts and webhooks:
 https://anypush.app/webhooks.
 
 - [Installation](#installation)

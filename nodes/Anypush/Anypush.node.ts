@@ -228,7 +228,7 @@ export class Anypush implements INodeType {
 		subtitle:
 			'={{$parameter["operation"] === "reportJobStatus" ? "Report job status" : "Send message"}}',
 		description:
-			'Send push notifications and job statuses to an anypush channel on your Android phone',
+			'Send push notifications and job statuses to an anypush channel on your Android phone or iPhone',
 		defaults: {
 			name: 'Anypush',
 		},
