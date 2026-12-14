@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-anypush",
-	"version": "0.1.2",
+	"version": "0.2.0",
 	"description": "n8n node for anypush: send push notifications and job exit statuses to an anypush channel on your Android phone or iPhone",
 	"license": "MIT",
 	"homepage": "https://github.com/anypush/n8n-nodes-anypush#readme",

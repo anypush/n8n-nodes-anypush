@@ -22,7 +22,7 @@ in the n8n documentation. In short, on a self-hosted n8n, as an owner or admin:
 
 1. Open **Settings > Community Nodes**.
 2. Select **Install**.
-3. Enter `n8n-nodes-anypush`, confirm that you understand the risks of installing unverified code, and select
+3. Enter `n8n-nodes-anypush`, confirm the prompt (n8n asks it for every community node that is not verified), and select
    **Install**.
 
 The node then shows up in the nodes panel as **Anypush**.

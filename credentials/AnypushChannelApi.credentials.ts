@@ -18,7 +18,7 @@ export class AnypushChannelApi implements ICredentialType {
 			typeOptions: { password: true },
 			required: true,
 			default: '',
-			placeholder: 'https://anypush.app/h/YOUR_CHANNEL_TOKEN',
+			placeholder: 'e.g. https://anypush.app/h/YOUR_CHANNEL_TOKEN',
 			description:
 				'The channel address from the anypush app (https://anypush.app/h/ followed by the token), or the token alone. Anyone who has it can push to your phone: keep it secret.',
 		},

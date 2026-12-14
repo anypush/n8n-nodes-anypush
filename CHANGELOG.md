@@ -6,6 +6,8 @@
 - New operation **Get Answer**: reads a question's answer by its message ID, optionally holding the read.
 - **Send Message** and **Ask a Question** take a Ring and a Picture option.
 - The answer a person typed is kept in the output as it is.
+- A question whose wait runs out closes with its default answer, if it has one: the output has the default as the answer and `ask.answered_via` is `default`.
+- Placeholders start with "e.g." and the error texts avoid the word "error", as n8n's node guidelines ask.
 
 ## 0.1.2
 

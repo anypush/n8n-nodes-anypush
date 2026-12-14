@@ -102,7 +102,7 @@ function answerError(
 			message = 'anypush refused the message';
 			description =
 				serverMessage(response.body) ??
-				'A field is wrong: the message must be 1 to 4096 characters, the title at most 256, and the URL http or https.';
+				'A field is not accepted: the message must be 1 to 4096 characters, the title at most 256, and the URL http or https.';
 			break;
 		case 429:
 			message = 'Too many messages to this anypush channel';
@@ -380,7 +380,7 @@ async function postToChannel(
 	} catch (error) {
 		// The request library's error carries the request URL, which is the channel
 		// address. Only a cleaned message goes on; the original error is dropped.
-		const reason = error instanceof Error ? redact(error.message) : 'unknown error';
+		const reason = error instanceof Error ? redact(error.message) : 'no reason given';
 		const message = reason.includes(INVALID_ADDRESS_MESSAGE)
 			? INVALID_ADDRESS_MESSAGE
 			: `Could not reach anypush: ${reason}`;
@@ -476,7 +476,7 @@ export class Anypush implements INodeType {
 				name: 'choices',
 				type: 'string',
 				default: '',
-				placeholder: 'Deploy, Hold',
+				placeholder: 'e.g. Deploy, Hold',
 				description:
 					'Answers to tap, separated by commas: 2 to 8, each at most 32 characters. Leave empty and turn on Typed Reply for a written answer only.',
 				displayOptions: { show: { operation: ['askQuestion'] } },
@@ -504,7 +504,7 @@ export class Anypush implements INodeType {
 				name: 'expires',
 				type: 'string',
 				default: '',
-				placeholder: '30m',
+				placeholder: 'e.g. 30m',
 				description:
 					'How long the question stays open, such as 30m or 2h. Empty means 24 hours; at most 7 days.',
 				displayOptions: { show: { operation: ['askQuestion'] } },
@@ -573,7 +573,7 @@ export class Anypush implements INodeType {
 						name: 'image',
 						type: 'string',
 						default: '',
-						placeholder: 'https://example.com/snapshots/door.png',
+						placeholder: 'e.g. https://example.com/snapshots/door.png',
 						description:
 							'The https address of a PNG, JPEG or WebP picture of at most 5 MB, shown with the message',
 					},
@@ -590,7 +590,7 @@ export class Anypush implements INodeType {
 						name: 'url',
 						type: 'string',
 						default: '',
-						placeholder: 'https://example.com/logs/42',
+						placeholder: 'e.g. https://example.com/logs/42',
 						description: 'Opened when the notification is tapped (http or https)',
 					},
 				],
@@ -608,7 +608,7 @@ export class Anypush implements INodeType {
 						name: 'callback',
 						type: 'string',
 						default: '',
-						placeholder: 'https://example.com/hooks/answer',
+						placeholder: 'e.g. https://example.com/hooks/answer',
 						description:
 							"An https address that gets the question's outcome in a signed POST once it ends. Use it with Wait 0, for example the resume URL of a Wait node.",
 					},
@@ -624,7 +624,7 @@ export class Anypush implements INodeType {
 						name: 'image',
 						type: 'string',
 						default: '',
-						placeholder: 'https://example.com/snapshots/door.png',
+						placeholder: 'e.g. https://example.com/snapshots/door.png',
 						description:
 							'The https address of a PNG, JPEG or WebP picture of at most 5 MB, shown with the question',
 					},
