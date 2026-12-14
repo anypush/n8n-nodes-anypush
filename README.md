@@ -55,6 +55,8 @@ Pushes a notification to the channel.
 | Priority                  | no       | Low, Normal (default) or High                                                                                              |
 | Options > URL             | no       | http or https; opened when the notification is tapped                                                                      |
 | Options > Idempotency Key | no       | the same key on the same channel within a day sends once; anypush answers the first message again with `"duplicate": true` |
+| Options > Ring            | no       | the phone rings, where the channel allows it, for what cannot wait                                                         |
+| Options > Picture         | no       | the https address of a PNG, JPEG or WebP picture of at most 5 MB, shown with the message                                   |
 
 The request is `POST https://anypush.app/h/<token>` with a JSON body. If you turn on the node's **Retry On Fail**
 setting, set an Idempotency Key that is the same for each try of one logical message (for example an expression on
@@ -68,6 +70,50 @@ Output, one item per input item:
 
 anypush also answers with a `status_url`. The node leaves it out of the output, because it contains the channel
 address; it leaves out any other field that carries the address or a token too.
+
+### Ask a Question
+
+Asks the person a question on their phone, with answers to tap, a typed reply, or both. With a wait, the node holds
+the item until the answer comes and puts it in the output, so the rest of the workflow can act on what the person
+decided.
+
+| Field                     | Required | Notes                                                                                           |
+| ------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
+| Message                   | yes      | the question, 1 to 4096 characters                                                              |
+| Title                     | no       | at most 256 characters                                                                          |
+| Answers                   | no\*     | 2 to 8 answers to tap, separated by commas, each at most 32 characters                          |
+| Typed Reply               | no\*     | the person may type an answer, alone or beside the answers to tap                               |
+| Default Answer            | no       | one of the answers: the answer when the question expires and nobody answered                    |
+| Expires After             | no       | such as `30m` or `2h`; 24 hours when empty, at most 7 days                                      |
+| Wait (Seconds)            | no       | 0 to 900, default 60; with 0 the node returns at once                                           |
+| Options > Callback URL    | no       | an https address that gets the outcome in a signed POST once the question ends                  |
+| Options > Idempotency Key | no       | the same key within a day sends the question once; a retry waits on the same question           |
+| Options > Picture, Ring   | no       | as in Send Message                                                                              |
+| Options > Sensitive       | no       | answered only in the app, signed in                                                             |
+
+\* A question needs Answers, Typed Reply, or both.
+
+Output when someone answered:
+
+```json
+{ "id": 2143, "answer": "Deploy", "timed_out": false, "ask": { "status": "answered", "answer": "Deploy" } }
+```
+
+When the wait runs out, `timed_out` is `true` and there is no `answer` yet: the question stays open on the phone
+until it expires, and **Get Answer** reads it later. A **Default Answer** applies only when the question expires, not
+when the wait runs out. Treat "no answer" as no.
+
+A wait keeps the execution running. On n8n Cloud your plan's execution time limit applies, and a long wait on a
+busy instance holds a worker. For anything longer than a few minutes, use a Wait of 0 and read the answer later with
+**Get Answer**, or set a Callback URL (for example the resume URL of a Wait node) so n8n is called when the question
+ends.
+
+A typed reply is free text from a person: compare it, and do not run it as code or put it into a shell command.
+
+### Get Answer
+
+Reads a question's answer by its message ID (the `id` that **Ask a Question** returned), and can hold the read for
+up to 900 seconds when the answer has not come yet. The output has the `ask` object with its `status` and `answer`.
 
 ### Report Job Status
 

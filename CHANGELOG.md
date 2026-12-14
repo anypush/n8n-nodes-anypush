@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- New operation **Ask a Question**: a question with answers to tap and/or a typed reply, with a wait for the answer, a default answer, an expiry, a callback address and an idempotency key. The answer is in the output.
+- New operation **Get Answer**: reads a question's answer by its message ID, optionally holding the read.
+- **Send Message** and **Ask a Question** take a Ring and a Picture option.
+- The answer a person typed is kept in the output as it is.
+
 ## 0.1.2
 
 - The description, README and keywords say the app is for Android and iPhone (the iPhone app is on the App Store since 2026-12-06). No change to how the node works.

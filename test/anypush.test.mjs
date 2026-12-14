@@ -86,7 +86,7 @@ const ACCEPTED = json(202, {
 	status_url: `${ADDRESS}/messages/1042`,
 });
 
-test('description: one node, one credential tested without a request, two operations', () => {
+test('description: one node, one credential tested without a request, four operations', () => {
 	const { description } = anypush;
 	assert.equal(description.name, 'anypush');
 	assert.equal(description.version, 1);
@@ -96,6 +96,8 @@ test('description: one node, one credential tested without a request, two operat
 	]);
 	const operation = description.properties.find((p) => p.name === 'operation');
 	assert.deepEqual(operation.options.map((o) => o.value).sort(), [
+		'askQuestion',
+		'getAnswer',
 		'reportJobStatus',
 		'sendMessage',
 	]);
@@ -365,4 +367,162 @@ test('continueOnFail turns each failure into an item and goes on', async () => {
 	});
 	assert.match(network.output[0][0].json.error, /^Could not reach anypush/);
 	assertNoToken(network.output, 'continueOnFail network output');
+});
+
+test('Send Message posts a ring and a picture only when they are set', async () => {
+	const { requests, error } = await run({
+		params: {
+			...SEND,
+			options: { ring: true, image: 'https://example.com/snapshots/door.png' },
+		},
+		reply: () => ACCEPTED,
+	});
+	assert.equal(error, undefined);
+	assert.deepEqual(requests[0].body, {
+		message: 'Backup failed on nas',
+		priority: 'normal',
+		ring: true,
+		image: 'https://example.com/snapshots/door.png',
+	});
+});
+
+test('Send Message refuses a picture that is not an https address', async () => {
+	const { requests, error } = await run({
+		params: { ...SEND, options: { image: 'http://example.com/a.png' } },
+		reply: () => ACCEPTED,
+	});
+	assert.ok(error instanceof NodeOperationError);
+	assert.equal(requests.length, 0);
+});
+
+const ASK = {
+	operation: 'askQuestion',
+	message: 'Deploy build 412?',
+	choices: 'Deploy, Hold',
+	defaultAnswer: 'Hold',
+	expires: '30m',
+	wait: 120,
+};
+
+test('Ask a Question posts the ask, waits as long as asked, and returns the answer', async () => {
+	const { requests, output, error } = await run({
+		params: { ...ASK, options: { ring: true, idempotencyKey: 'build-412' } },
+		reply: () =>
+			json(200, {
+				id: 77,
+				answer: 'Deploy',
+				timed_out: false,
+				status_url: `${ADDRESS}/messages/77`,
+				ask: { status: 'answered', answer: 'Deploy', choices: ['Deploy', 'Hold'] },
+			}),
+	});
+	assert.equal(error, undefined);
+	const [request] = requests;
+	assert.equal(request.method, 'POST');
+	assert.equal(request.url, ADDRESS);
+	assert.deepEqual(request.body, {
+		message: 'Deploy build 412?',
+		ask: { choices: ['Deploy', 'Hold'], default: 'Hold', expires: '30m', wait: 120 },
+		ring: true,
+	});
+	assert.equal(request.headers['Idempotency-Key'], 'build-412');
+	// The request stays open for the wait and a margin.
+	assert.equal(request.timeout, 150000);
+	assert.deepEqual(output[0][0].json, {
+		id: 77,
+		answer: 'Deploy',
+		timed_out: false,
+		ask: { status: 'answered', answer: 'Deploy', choices: ['Deploy', 'Hold'] },
+	});
+	assertNoToken(output, 'output');
+});
+
+test('a typed reply that looks like a token still reaches the output', async () => {
+	const { output } = await run({
+		params: { operation: 'askQuestion', message: 'Why?', choices: '', reply: true, wait: 0 },
+		reply: () =>
+			json(200, {
+				id: 5,
+				answer: 'electroencephalographically',
+				ask: { answer: 'electroencephalographically', status: 'answered' },
+			}),
+	});
+	assert.equal(output[0][0].json.answer, 'electroencephalographically');
+	assert.equal(output[0][0].json.ask.answer, 'electroencephalographically');
+});
+
+test('Ask a Question with no wait returns at once and sends a callback', async () => {
+	const { requests, output, error } = await run({
+		params: {
+			operation: 'askQuestion',
+			message: 'Restart the server?',
+			choices: 'Yes, No',
+			wait: 0,
+			options: { callback: 'https://example.com/hooks/answer', sensitive: true },
+		},
+		reply: () => ACCEPTED,
+	});
+	assert.equal(error, undefined);
+	assert.deepEqual(requests[0].body.ask, {
+		choices: ['Yes', 'No'],
+		sensitive: true,
+		callback: 'https://example.com/hooks/answer',
+	});
+	assert.equal(requests[0].timeout, 15000);
+	assert.deepEqual(output[0][0].json, { id: 1042, duplicate: false });
+});
+
+test('Ask a Question checks the question before sending', async () => {
+	const refused = [
+		{ ...ASK, message: '  ' },
+		{ ...ASK, choices: '', reply: false },
+		{ ...ASK, choices: 'Only one', defaultAnswer: '' },
+		{ ...ASK, choices: 'a,b,c,d,e,f,g,h,i', defaultAnswer: '' },
+		{ ...ASK, choices: `x${'y'.repeat(32)}, ok`, defaultAnswer: '' },
+		{ ...ASK, defaultAnswer: 'Maybe' },
+		{ ...ASK, wait: 901 },
+		{ ...ASK, options: { callback: 'http://example.com/hook' } },
+	];
+	for (const params of refused) {
+		const { requests, error } = await run({ params, reply: () => ACCEPTED });
+		assert.ok(error instanceof NodeOperationError, JSON.stringify(params));
+		assert.equal(requests.length, 0);
+	}
+});
+
+test('Get Answer reads the answer of a question, holding the read when asked to', async () => {
+	const { requests, output, error } = await run({
+		params: { operation: 'getAnswer', messageId: 77, wait: 300 },
+		reply: () =>
+			json(200, {
+				id: 77,
+				delivered: true,
+				ask: { status: 'answered', answer: 'Hold' },
+				status_url: `${ADDRESS}/messages/77`,
+			}),
+	});
+	assert.equal(error, undefined);
+	const [request] = requests;
+	assert.equal(request.method, 'GET');
+	assert.equal(request.url, `${ADDRESS}/messages/77`);
+	assert.deepEqual(request.qs, { wait: 300 });
+	assert.equal(request.timeout, 330000);
+	assert.deepEqual(output[0][0].json, {
+		id: 77,
+		delivered: true,
+		ask: { status: 'answered', answer: 'Hold' },
+	});
+	assertNoToken(output, 'output');
+});
+
+test('Get Answer needs a message ID and a wait in range', async () => {
+	for (const params of [
+		{ operation: 'getAnswer', messageId: 0, wait: 0 },
+		{ operation: 'getAnswer', messageId: 1.5, wait: 0 },
+		{ operation: 'getAnswer', messageId: 3, wait: 1000 },
+	]) {
+		const { requests, error } = await run({ params, reply: () => ACCEPTED });
+		assert.ok(error instanceof NodeOperationError, JSON.stringify(params));
+		assert.equal(requests.length, 0);
+	}
 });

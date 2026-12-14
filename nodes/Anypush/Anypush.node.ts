@@ -25,13 +25,19 @@ import {
 export const USER_AGENT = `anypush-n8n/${version}`;
 
 const REQUEST_TIMEOUT_MS = 15000;
+/** A held request (an ask with a wait, or a read with a wait) gets its wait and this margin. */
+const HELD_MARGIN_MS = 30000;
+const MAX_WAIT_SECONDS = 900;
 
 interface ChannelRequest {
+	method: 'GET' | 'POST';
 	path: string;
 	headers: IDataObject;
 	body?: IDataObject | string;
+	qs?: IDataObject;
 	json: boolean;
 	jobStatus: boolean;
+	timeoutMs: number;
 }
 
 function header(headers: IDataObject, name: string): string | undefined {
@@ -77,7 +83,7 @@ function answerError(
 		case 404:
 			message = 'No anypush channel at this address';
 			description =
-				'The channel address in the credential is wrong, or the channel was deleted. Copy the address from the anypush app again.';
+				'The channel address in the credential is wrong, or the channel was deleted. Copy the address from the anypush app again. For Get Answer: the message ID may be wrong, or the question was deleted.';
 			break;
 		case 409:
 			if (jobStatus) {
@@ -127,6 +133,7 @@ function messageRequest(context: IExecuteFunctions, itemIndex: number): ChannelR
 	const url = typeof options.url === 'string' ? options.url.trim() : '';
 	const idempotencyKey =
 		typeof options.idempotencyKey === 'string' ? options.idempotencyKey.trim() : '';
+	const image = typeof options.image === 'string' ? options.image.trim() : '';
 
 	if (typeof message !== 'string' || message.trim() === '') {
 		throw new NodeOperationError(node, 'The message is empty', {
@@ -143,6 +150,8 @@ function messageRequest(context: IExecuteFunctions, itemIndex: number): ChannelR
 		});
 	}
 
+	checkImage(node, image, itemIndex);
+
 	const body: IDataObject = { message, priority };
 	if (title !== '') {
 		body.title = title;
@@ -150,11 +159,168 @@ function messageRequest(context: IExecuteFunctions, itemIndex: number): ChannelR
 	if (url !== '') {
 		body.url = url;
 	}
+	if (options.ring === true) {
+		body.ring = true;
+	}
+	if (image !== '') {
+		body.image = image;
+	}
 	const headers: IDataObject = {};
 	if (idempotencyKey !== '') {
 		headers['Idempotency-Key'] = idempotencyKey;
 	}
-	return { path: '', headers, body, json: true, jobStatus: false };
+	return {
+		method: 'POST',
+		path: '',
+		headers,
+		body,
+		json: true,
+		jobStatus: false,
+		timeoutMs: REQUEST_TIMEOUT_MS,
+	};
+}
+
+function checkImage(node: INode, image: string, itemIndex: number): void {
+	if (image !== '' && !/^https:\/\/\S+$/i.test(image)) {
+		throw new NodeOperationError(node, 'The picture must be an https address', {
+			itemIndex,
+			description: 'A PNG, JPEG or WebP file of at most 5 MB, at an address starting with https://.',
+		});
+	}
+}
+
+function waitSeconds(context: IExecuteFunctions, itemIndex: number): number {
+	const raw = context.getNodeParameter('wait', itemIndex, 0) as unknown;
+	const wait = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+	if (typeof wait !== 'number' || !Number.isInteger(wait) || wait < 0 || wait > MAX_WAIT_SECONDS) {
+		throw new NodeOperationError(
+			context.getNode(),
+			`The wait must be a whole number of seconds from 0 to ${MAX_WAIT_SECONDS}`,
+			{ itemIndex },
+		);
+	}
+	return wait;
+}
+
+/** A question: answers to tap and/or a typed reply, and optionally a wait for the answer. */
+function askRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
+	const node = context.getNode();
+	const message = context.getNodeParameter('message', itemIndex) as string;
+	const title = context.getNodeParameter('title', itemIndex, '') as string;
+	const choicesText = context.getNodeParameter('choices', itemIndex, '') as string;
+	const reply = context.getNodeParameter('reply', itemIndex, false) as boolean;
+	const defaultAnswer = context.getNodeParameter('defaultAnswer', itemIndex, '') as string;
+	const expires = context.getNodeParameter('expires', itemIndex, '') as string;
+	const options = context.getNodeParameter('options', itemIndex, {}) as IDataObject;
+	const wait = waitSeconds(context, itemIndex);
+
+	if (typeof message !== 'string' || message.trim() === '') {
+		throw new NodeOperationError(node, 'The question is empty', {
+			itemIndex,
+			description: 'anypush needs a question of 1 to 4096 characters.',
+		});
+	}
+	const choices = (typeof choicesText === 'string' ? choicesText : '')
+		.split(',')
+		.map((choice) => choice.trim())
+		.filter((choice) => choice !== '');
+	if (choices.length === 0 && reply !== true) {
+		throw new NodeOperationError(node, 'The question needs answers to tap or a typed reply', {
+			itemIndex,
+			description: 'Fill in Answers (2 to 8, separated by commas), turn on Typed Reply, or both.',
+		});
+	}
+	if (choices.length > 0 && (choices.length < 2 || choices.length > 8)) {
+		throw new NodeOperationError(node, 'A question takes 2 to 8 answers', {
+			itemIndex,
+			description: 'Separate the answers with commas; each is at most 32 characters.',
+		});
+	}
+	if (choices.some((choice) => choice.length > 32)) {
+		throw new NodeOperationError(node, 'An answer is at most 32 characters', { itemIndex });
+	}
+	if (defaultAnswer !== '' && !choices.includes(defaultAnswer)) {
+		throw new NodeOperationError(node, 'The default answer must be one of the answers', {
+			itemIndex,
+		});
+	}
+	const image = typeof options.image === 'string' ? options.image.trim() : '';
+	const callback = typeof options.callback === 'string' ? options.callback.trim() : '';
+	checkImage(node, image, itemIndex);
+	if (callback !== '' && !/^https:\/\/\S+$/i.test(callback)) {
+		throw new NodeOperationError(node, 'The callback must be an https address', { itemIndex });
+	}
+
+	const ask: IDataObject = {};
+	if (choices.length > 0) {
+		ask.choices = choices;
+	}
+	if (reply === true) {
+		ask.reply = true;
+	}
+	if (defaultAnswer !== '') {
+		ask.default = defaultAnswer;
+	}
+	if (expires !== '') {
+		ask.expires = expires;
+	}
+	if (options.sensitive === true) {
+		ask.sensitive = true;
+	}
+	if (callback !== '') {
+		ask.callback = callback;
+	}
+	if (wait > 0) {
+		ask.wait = wait;
+	}
+	const body: IDataObject = { message, ask };
+	if (title !== '') {
+		body.title = title;
+	}
+	if (options.ring === true) {
+		body.ring = true;
+	}
+	if (image !== '') {
+		body.image = image;
+	}
+	const headers: IDataObject = {};
+	const idempotencyKey =
+		typeof options.idempotencyKey === 'string' ? options.idempotencyKey.trim() : '';
+	if (idempotencyKey !== '') {
+		headers['Idempotency-Key'] = idempotencyKey;
+	}
+	return {
+		method: 'POST',
+		path: '',
+		headers,
+		body,
+		json: true,
+		jobStatus: false,
+		timeoutMs: wait > 0 ? wait * 1000 + HELD_MARGIN_MS : REQUEST_TIMEOUT_MS,
+	};
+}
+
+/** Reads a question's answer later, optionally holding the read for up to 15 minutes. */
+function answerRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
+	const raw = context.getNodeParameter('messageId', itemIndex) as unknown;
+	const id = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
+	if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) {
+		throw new NodeOperationError(
+			context.getNode(),
+			'The message ID is the id the Ask a Question operation returned',
+			{ itemIndex },
+		);
+	}
+	const wait = waitSeconds(context, itemIndex);
+	return {
+		method: 'GET',
+		path: `/messages/${id}`,
+		headers: {},
+		qs: wait > 0 ? { wait } : undefined,
+		json: true,
+		jobStatus: false,
+		timeoutMs: wait > 0 ? wait * 1000 + HELD_MARGIN_MS : REQUEST_TIMEOUT_MS,
+	};
 }
 
 function jobStatusRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
@@ -176,7 +342,15 @@ function jobStatusRequest(context: IExecuteFunctions, itemIndex: number): Channe
 		headers['Content-Type'] = 'text/plain; charset=utf-8';
 		body = log;
 	}
-	return { path: `/${status}`, headers, body, json: false, jobStatus: true };
+	return {
+		method: 'POST',
+		path: `/${status}`,
+		headers,
+		body,
+		json: false,
+		jobStatus: true,
+		timeoutMs: REQUEST_TIMEOUT_MS,
+	};
 }
 
 async function postToChannel(
@@ -185,14 +359,15 @@ async function postToChannel(
 	request: ChannelRequest,
 ): Promise<IDataObject> {
 	const options: IHttpRequestOptions = {
-		method: 'POST',
+		method: request.method,
 		url: `${CHANNEL_PLACEHOLDER}${request.path}`,
 		headers: { 'User-Agent': USER_AGENT, Accept: 'application/json', ...request.headers },
 		body: request.body,
+		qs: request.qs,
 		json: request.json,
 		returnFullResponse: true,
 		ignoreHttpStatusErrors: true,
-		timeout: REQUEST_TIMEOUT_MS,
+		timeout: request.timeoutMs,
 	};
 
 	let response: IN8nHttpFullResponse;
@@ -226,7 +401,7 @@ export class Anypush implements INodeType {
 		group: ['output'],
 		version: 1,
 		subtitle:
-			'={{$parameter["operation"] === "reportJobStatus" ? "Report job status" : "Send message"}}',
+			'={{({reportJobStatus: "Report job status", askQuestion: "Ask a question", getAnswer: "Get answer"})[$parameter["operation"]] ?? "Send message"}}',
 		description:
 			'Send push notifications and job statuses to an anypush channel on your Android phone or iPhone',
 		defaults: {
@@ -250,6 +425,19 @@ export class Anypush implements INodeType {
 				noDataExpression: true,
 				options: [
 					{
+						name: 'Ask a Question',
+						value: 'askQuestion',
+						description:
+							'Ask the person a question on their phone, and optionally wait for the answer',
+						action: 'Ask a question',
+					},
+					{
+						name: 'Get Answer',
+						value: 'getAnswer',
+						description: "Read a question's answer, optionally waiting for it",
+						action: 'Get the answer to a question',
+					},
+					{
 						name: 'Report Job Status',
 						value: 'reportJobStatus',
 						description:
@@ -272,8 +460,8 @@ export class Anypush implements INodeType {
 				typeOptions: { rows: 4 },
 				required: true,
 				default: '',
-				description: 'The text of the notification, 1 to 4096 characters',
-				displayOptions: { show: { operation: ['sendMessage'] } },
+				description: 'The text of the notification or the question, 1 to 4096 characters',
+				displayOptions: { show: { operation: ['sendMessage', 'askQuestion'] } },
 			},
 			{
 				displayName: 'Title',
@@ -281,7 +469,75 @@ export class Anypush implements INodeType {
 				type: 'string',
 				default: '',
 				description: 'Optional title, at most 256 characters',
-				displayOptions: { show: { operation: ['sendMessage'] } },
+				displayOptions: { show: { operation: ['sendMessage', 'askQuestion'] } },
+			},
+			{
+				displayName: 'Answers',
+				name: 'choices',
+				type: 'string',
+				default: '',
+				placeholder: 'Deploy, Hold',
+				description:
+					'Answers to tap, separated by commas: 2 to 8, each at most 32 characters. Leave empty and turn on Typed Reply for a written answer only.',
+				displayOptions: { show: { operation: ['askQuestion'] } },
+			},
+			{
+				displayName: 'Typed Reply',
+				name: 'reply',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether the person may type an answer, alone or beside the answers to tap. A typed reply is free text: do not run it as code.',
+				displayOptions: { show: { operation: ['askQuestion'] } },
+			},
+			{
+				displayName: 'Default Answer',
+				name: 'defaultAnswer',
+				type: 'string',
+				default: '',
+				description:
+					'One of the answers: it is the answer when the question expires and nobody answered',
+				displayOptions: { show: { operation: ['askQuestion'] } },
+			},
+			{
+				displayName: 'Expires After',
+				name: 'expires',
+				type: 'string',
+				default: '',
+				placeholder: '30m',
+				description:
+					'How long the question stays open, such as 30m or 2h. Empty means 24 hours; at most 7 days.',
+				displayOptions: { show: { operation: ['askQuestion'] } },
+			},
+			{
+				displayName: 'Wait (Seconds)',
+				name: 'wait',
+				type: 'number',
+				typeOptions: { minValue: 0, maxValue: 900, numberPrecision: 0 },
+				default: 60,
+				description:
+					'How long the node waits for the answer, 0 to 900. With 0 it returns at once with the message ID: read the answer later with Get Answer, or set a Callback in the options. A wait keeps the execution running, so mind your n8n plan\'s execution time limit.',
+				displayOptions: { show: { operation: ['askQuestion'] } },
+			},
+			{
+				displayName: 'Message ID',
+				name: 'messageId',
+				type: 'number',
+				typeOptions: { minValue: 1, numberPrecision: 0 },
+				required: true,
+				default: 0,
+				description: 'The ID that the Ask a Question operation returned in its output',
+				displayOptions: { show: { operation: ['getAnswer'] } },
+			},
+			{
+				displayName: 'Wait (Seconds)',
+				name: 'wait',
+				type: 'number',
+				typeOptions: { minValue: 0, maxValue: 900, numberPrecision: 0 },
+				default: 0,
+				description:
+					'How long to hold the read for an answer that has not come yet, 0 to 900. With 0 it answers at once.',
+				displayOptions: { show: { operation: ['getAnswer'] } },
 			},
 			{
 				displayName: 'Priority',
@@ -313,12 +569,79 @@ export class Anypush implements INodeType {
 							'The same key on the same channel within a day sends once. Set one per message when the node retries.',
 					},
 					{
+						displayName: 'Picture',
+						name: 'image',
+						type: 'string',
+						default: '',
+						placeholder: 'https://example.com/snapshots/door.png',
+						description:
+							'The https address of a PNG, JPEG or WebP picture of at most 5 MB, shown with the message',
+					},
+					{
+						displayName: 'Ring',
+						name: 'ring',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether the phone rings, for what cannot wait. It rings where the channel allows it.',
+					},
+					{
 						displayName: 'URL',
 						name: 'url',
 						type: 'string',
 						default: '',
 						placeholder: 'https://example.com/logs/42',
 						description: 'Opened when the notification is tapped (http or https)',
+					},
+				],
+			},
+			{
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				displayOptions: { show: { operation: ['askQuestion'] } },
+				options: [
+					{
+						displayName: 'Callback URL',
+						name: 'callback',
+						type: 'string',
+						default: '',
+						placeholder: 'https://example.com/hooks/answer',
+						description:
+							"An https address that gets the question's outcome in a signed POST once it ends. Use it with Wait 0, for example the resume URL of a Wait node.",
+					},
+					{
+						displayName: 'Idempotency Key',
+						name: 'idempotencyKey',
+						type: 'string',
+						default: '',
+						description: 'The same key within a day sends the question once: a retry waits on the same question',
+					},
+					{
+						displayName: 'Picture',
+						name: 'image',
+						type: 'string',
+						default: '',
+						placeholder: 'https://example.com/snapshots/door.png',
+						description:
+							'The https address of a PNG, JPEG or WebP picture of at most 5 MB, shown with the question',
+					},
+					{
+						displayName: 'Ring',
+						name: 'ring',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether the phone rings, for what cannot wait. It rings where the channel allows it.',
+					},
+					{
+						displayName: 'Sensitive',
+						name: 'sensitive',
+						type: 'boolean',
+						default: false,
+						description: 'Whether the question is answered only in the app, signed in',
 					},
 				],
 			},
@@ -376,7 +699,11 @@ export class Anypush implements INodeType {
 				const request =
 					operation === 'reportJobStatus'
 						? jobStatusRequest(this, itemIndex)
-						: messageRequest(this, itemIndex);
+						: operation === 'askQuestion'
+							? askRequest(this, itemIndex)
+							: operation === 'getAnswer'
+								? answerRequest(this, itemIndex)
+								: messageRequest(this, itemIndex);
 				const answer = await postToChannel(this, itemIndex, request);
 				returnData.push({ json: answer, pairedItem: { item: itemIndex } });
 			} catch (error) {

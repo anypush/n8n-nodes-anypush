@@ -72,11 +72,28 @@ export function publicAnswer(body: unknown): Record<string, unknown> {
 	if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return {};
 	}
-	const answer: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-		if (!revealsChannel(value)) {
-			answer[key] = value;
+	return withoutChannel(parsed as Record<string, unknown>);
+}
+
+/**
+ * Copies an object without the fields that reveal the channel. A person's `answer` is kept
+ * as it is: it is what they tapped or typed, and a long word in a typed reply must not make
+ * the answer disappear. An object (the ask) is cleaned field by field for the same reason.
+ */
+function withoutChannel(source: Record<string, unknown>): Record<string, unknown> {
+	const clean: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(source)) {
+		if (key === 'answer') {
+			clean[key] = value;
+		} else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+			const inner = withoutChannel(value as Record<string, unknown>);
+			// An object that held nothing but the address goes entirely.
+			if (Object.keys(inner).length > 0 || Object.keys(value).length === 0) {
+				clean[key] = inner;
+			}
+		} else if (!revealsChannel(value)) {
+			clean[key] = value;
 		}
 	}
-	return answer;
+	return clean;
 }
