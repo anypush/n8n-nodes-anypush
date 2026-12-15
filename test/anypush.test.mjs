@@ -11,7 +11,7 @@ const pkg = require('../package.json');
 const { Anypush, USER_AGENT } = require('../dist/nodes/Anypush/Anypush.node.js');
 const { AnypushChannelApi } = require('../dist/credentials/AnypushChannelApi.credentials.js');
 const { INVALID_ADDRESS_MESSAGE } = require('../dist/nodes/Anypush/channel.js');
-const { NodeApiError, NodeOperationError } = require('n8n-workflow');
+const { NodeApiError, NodeHelpers, NodeOperationError } = require('n8n-workflow');
 
 // A fake token: the right shape, no channel behind it.
 const TOKEN = 'abcdefghijklmnopqrstuvwx';
@@ -171,9 +171,12 @@ test('Send Message posts JSON to the channel and leaves the address out of the o
 	const { requests, output, error } = await run({
 		params: {
 			...SEND,
-			title: 'nightly-backup',
 			priority: 'high',
-			options: { url: 'https://example.com/logs/42', idempotencyKey: 'backup-2026-11-25' },
+			options: {
+				title: 'nightly-backup',
+				url: 'https://example.com/logs/42',
+				idempotencyKey: 'backup-2026-11-25',
+			},
 		},
 		reply: () => ACCEPTED,
 	});
@@ -214,7 +217,7 @@ test('the output leaves out any field that carries the address or a token, at an
 
 test('409 names the check-in channel only for a job status', async () => {
 	const { error } = await run({
-		params: { operation: 'reportJobStatus', status: 1, log: '' },
+		params: { operation: 'reportJobStatus', status: 1, options: {} },
 		reply: () => json(409, {}),
 	});
 	assert.ok(error instanceof NodeApiError);
@@ -224,7 +227,7 @@ test('409 names the check-in channel only for a job status', async () => {
 
 test('Send Message leaves out empty optional fields', async () => {
 	const { requests } = await run({
-		params: { ...SEND, title: '', options: {} },
+		params: { ...SEND, options: { title: '' } },
 		reply: () => ACCEPTED,
 	});
 	assert.deepEqual(requests[0].body, { message: 'Backup failed on nas', priority: 'normal' });
@@ -245,7 +248,11 @@ test('Send Message checks the message and the URL before sending', async () => {
 
 test('Report Job Status posts to /<status> with the log as plain text', async () => {
 	const { requests, output } = await run({
-		params: { operation: 'reportJobStatus', status: 3, log: 'rsync: connection refused' },
+		params: {
+			operation: 'reportJobStatus',
+			status: 3,
+			options: { log: 'rsync: connection refused' },
+		},
 		reply: () => json(202, { id: 7, duplicate: false }),
 	});
 	assert.equal(requests[0].url, `${ADDRESS}/3`);
@@ -255,7 +262,7 @@ test('Report Job Status posts to /<status> with the log as plain text', async ()
 	assert.deepEqual(output[0][0].json, { id: 7, duplicate: false });
 
 	const heartbeat = await run({
-		params: { operation: 'reportJobStatus', status: 0, log: '' },
+		params: { operation: 'reportJobStatus', status: 0, options: {} },
 		reply: () => json(200, ''),
 	});
 	assert.equal(heartbeat.requests[0].url, `${ADDRESS}/0`);
@@ -263,7 +270,7 @@ test('Report Job Status posts to /<status> with the log as plain text', async ()
 	assert.deepEqual(heartbeat.output[0][0].json, {});
 
 	const fromExpression = await run({
-		params: { operation: 'reportJobStatus', status: '255', log: '' },
+		params: { operation: 'reportJobStatus', status: '255', options: {} },
 		reply: () => json(202, '{}'),
 	});
 	assert.equal(fromExpression.requests[0].url, `${ADDRESS}/255`);
@@ -272,7 +279,7 @@ test('Report Job Status posts to /<status> with the log as plain text', async ()
 test('Report Job Status refuses a status outside 0 to 255', async () => {
 	for (const status of [-1, 256, 1.5, 'abc']) {
 		const { requests, error } = await run({
-			params: { operation: 'reportJobStatus', status, log: '' },
+			params: { operation: 'reportJobStatus', status, options: {} },
 			reply: () => json(202, {}),
 		});
 		assert.equal(requests.length, 0);
@@ -402,18 +409,17 @@ test('Send Message refuses a picture that is not an https address', async () => 
 	assert.equal(requests.length, 0);
 });
 
-const ASK = {
-	operation: 'askQuestion',
-	message: 'Deploy build 412?',
-	choices: 'Deploy, Hold',
-	defaultAnswer: 'Hold',
-	expires: '30m',
-	wait: 120,
-};
+const ASK = { operation: 'askQuestion', message: 'Deploy build 412?', wait: 120 };
+const ASK_OPTIONS = { choices: 'Deploy, Hold', defaultAnswer: 'Hold', expires: '30m' };
+
+/** An Ask with the usual answers; `options` adds to or overrides them, `extra` the top-level fields. */
+function ask(options = {}, extra = {}) {
+	return { ...ASK, ...extra, options: { ...ASK_OPTIONS, ...options } };
+}
 
 test('Ask a Question posts the ask, waits as long as asked, and returns the answer', async () => {
 	const { requests, output, error } = await run({
-		params: { ...ASK, options: { ring: true, idempotencyKey: 'build-412' } },
+		params: ask({ ring: true, idempotencyKey: 'build-412' }),
 		reply: () =>
 			json(200, {
 				id: 77,
@@ -446,7 +452,7 @@ test('Ask a Question posts the ask, waits as long as asked, and returns the answ
 
 test('a typed reply that looks like a token still reaches the output', async () => {
 	const { output } = await run({
-		params: { operation: 'askQuestion', message: 'Why?', choices: '', reply: true, wait: 0 },
+		params: { operation: 'askQuestion', message: 'Why?', wait: 0, options: { reply: true } },
 		reply: () =>
 			json(200, {
 				id: 5,
@@ -463,9 +469,12 @@ test('Ask a Question with no wait returns at once and sends a callback', async (
 		params: {
 			operation: 'askQuestion',
 			message: 'Restart the server?',
-			choices: 'Yes, No',
 			wait: 0,
-			options: { callback: 'https://example.com/hooks/answer', sensitive: true },
+			options: {
+				choices: 'Yes, No',
+				callback: 'https://example.com/hooks/answer',
+				sensitive: true,
+			},
 		},
 		reply: () => ACCEPTED,
 	});
@@ -481,14 +490,14 @@ test('Ask a Question with no wait returns at once and sends a callback', async (
 
 test('Ask a Question checks the question before sending', async () => {
 	const refused = [
-		{ ...ASK, message: '  ' },
-		{ ...ASK, choices: '', reply: false },
-		{ ...ASK, choices: 'Only one', defaultAnswer: '' },
-		{ ...ASK, choices: 'a,b,c,d,e,f,g,h,i', defaultAnswer: '' },
-		{ ...ASK, choices: `x${'y'.repeat(32)}, ok`, defaultAnswer: '' },
-		{ ...ASK, defaultAnswer: 'Maybe' },
-		{ ...ASK, wait: 901 },
-		{ ...ASK, options: { callback: 'http://example.com/hook' } },
+		ask({}, { message: '  ' }),
+		ask({ choices: '', reply: false }),
+		ask({ choices: 'Only one', defaultAnswer: '' }),
+		ask({ choices: 'a,b,c,d,e,f,g,h,i', defaultAnswer: '' }),
+		ask({ choices: `x${'y'.repeat(32)}, ok`, defaultAnswer: '' }),
+		ask({ defaultAnswer: 'Maybe' }),
+		ask({}, { wait: 901 }),
+		ask({ callback: 'http://example.com/hook' }),
 	];
 	for (const params of refused) {
 		const { requests, error } = await run({ params, reply: () => ACCEPTED });
@@ -532,4 +541,96 @@ test('Get Answer needs a message ID and a wait in range', async () => {
 		assert.ok(error instanceof NodeOperationError, JSON.stringify(params));
 		assert.equal(requests.length, 0);
 	}
+});
+
+test('Ask a Question takes a title and a typed reply from the options', async () => {
+	const { requests, error } = await run({
+		params: ask({ title: 'Deploy', reply: true }),
+		reply: () => ACCEPTED,
+	});
+	assert.equal(error, undefined);
+	assert.equal(requests[0].body.title, 'Deploy');
+	assert.deepEqual(requests[0].body.ask, {
+		choices: ['Deploy', 'Hold'],
+		reply: true,
+		default: 'Hold',
+		expires: '30m',
+		wait: 120,
+	});
+});
+
+test('a workflow saved before 0.3.0 keeps its Title and Log Text', async () => {
+	// The old top-level fields, now hidden, still apply until the option is set.
+	const send = await run({ params: { ...SEND, title: 'old title' }, reply: () => ACCEPTED });
+	assert.equal(send.requests[0].body.title, 'old title');
+	const asked = await run({
+		params: { ...ASK, title: 'old title', options: { choices: 'Yes, No' } },
+		reply: () => ACCEPTED,
+	});
+	assert.equal(asked.requests[0].body.title, 'old title');
+	const job = await run({
+		params: { operation: 'reportJobStatus', status: 2, log: 'old log' },
+		reply: () => json(202, {}),
+	});
+	assert.equal(job.requests[0].body, 'old log');
+
+	// The option wins over the old field, and an empty option clears it.
+	const wins = await run({
+		params: { ...SEND, title: 'old title', options: { title: 'new title' } },
+		reply: () => ACCEPTED,
+	});
+	assert.equal(wins.requests[0].body.title, 'new title');
+	const cleared = await run({
+		params: { ...SEND, title: 'old title', options: { title: '' } },
+		reply: () => ACCEPTED,
+	});
+	assert.equal(cleared.requests[0].body.title, undefined);
+});
+
+test('n8n keeps a saved Title and Log Text: n8n drops a saved value whose field is gone', () => {
+	const load = (parameters) =>
+		NodeHelpers.getNodeParameters(
+			anypush.description.properties,
+			structuredClone(parameters),
+			false,
+			false,
+			{ ...FAKE_NODE, parameters },
+		);
+	const send = load({ operation: 'sendMessage', message: 'm', title: 'Backups', priority: 'high' });
+	assert.equal(send.title, 'Backups');
+	assert.equal(send.priority, 'high');
+	const job = load({ operation: 'reportJobStatus', status: 2, log: 'tail of the log' });
+	assert.equal(job.log, 'tail of the log');
+	// A workflow saved with the new fields keeps them in the options.
+	const saved = load({ operation: 'sendMessage', message: 'm', options: { title: 'Backups' } });
+	assert.deepEqual(saved.options, { title: 'Backups' });
+});
+
+test('every optional field is in an Options collection: n8n review rule', () => {
+	// n8n's review flags a top-level field that is neither required, a selector, a collection,
+	// a notice nor hidden (@n8n/community-nodes/non-required-fields-in-collection).
+	const exempt = new Set(['collection', 'fixedCollection', 'notice', 'callout', 'hidden']);
+	const loose = anypush.description.properties
+		.filter((p) => p.name !== 'operation' && !exempt.has(p.type) && p.required !== true)
+		.map((p) => p.name);
+	assert.deepEqual(loose, []);
+	// What the collections hold.
+	const options = (operation) =>
+		anypush.description.properties
+			.find((p) => p.name === 'options' && p.displayOptions.show.operation.includes(operation))
+			.options.map((o) => o.name);
+	assert.deepEqual(options('sendMessage'), ['idempotencyKey', 'image', 'ring', 'title', 'url']);
+	assert.deepEqual(options('askQuestion'), [
+		'choices',
+		'callback',
+		'defaultAnswer',
+		'expires',
+		'idempotencyKey',
+		'image',
+		'ring',
+		'sensitive',
+		'title',
+		'reply',
+	]);
+	assert.deepEqual(options('reportJobStatus'), ['log']);
 });

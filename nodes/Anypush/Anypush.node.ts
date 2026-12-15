@@ -11,12 +11,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { version } from '../../package.json';
-import {
-	CHANNEL_PLACEHOLDER,
-	INVALID_ADDRESS_MESSAGE,
-	publicAnswer,
-	redact,
-} from './channel';
+import { CHANNEL_PLACEHOLDER, INVALID_ADDRESS_MESSAGE, publicAnswer, redact } from './channel';
 
 export const USER_AGENT = `anypush-n8n/${version}`;
 
@@ -120,12 +115,37 @@ function answerError(
 	});
 }
 
+/**
+ * A text field of the Options collection. Before 0.3.0 the title and the job log were fields
+ * of their own: a workflow saved then keeps its value in the hidden field named `legacyKey`,
+ * and it still applies until the option is set.
+ */
+function optionText(
+	context: IExecuteFunctions,
+	itemIndex: number,
+	options: IDataObject,
+	key: string,
+	legacyKey?: string,
+): string {
+	const own = options[key];
+	if (typeof own === 'string') {
+		return own;
+	}
+	if (legacyKey !== undefined) {
+		const older = context.getNodeParameter(legacyKey, itemIndex, '') as unknown;
+		if (typeof older === 'string') {
+			return older;
+		}
+	}
+	return '';
+}
+
 function messageRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
 	const node = context.getNode();
 	const message = context.getNodeParameter('message', itemIndex) as string;
-	const title = context.getNodeParameter('title', itemIndex, '') as string;
 	const priority = context.getNodeParameter('priority', itemIndex, 'normal') as string;
 	const options = context.getNodeParameter('options', itemIndex, {}) as IDataObject;
+	const title = optionText(context, itemIndex, options, 'title', 'title');
 	const url = typeof options.url === 'string' ? options.url.trim() : '';
 	const idempotencyKey =
 		typeof options.idempotencyKey === 'string' ? options.idempotencyKey.trim() : '';
@@ -180,7 +200,8 @@ function checkImage(node: INode, image: string, itemIndex: number): void {
 	if (image !== '' && !/^https:\/\/\S+$/i.test(image)) {
 		throw new NodeOperationError(node, 'The picture must be an https address', {
 			itemIndex,
-			description: 'A PNG, JPEG or WebP file of at most 5 MB, at an address starting with https://.',
+			description:
+				'A PNG, JPEG or WebP file of at most 5 MB, at an address starting with https://.',
 		});
 	}
 }
@@ -202,12 +223,12 @@ function waitSeconds(context: IExecuteFunctions, itemIndex: number): number {
 function askRequest(context: IExecuteFunctions, itemIndex: number): ChannelRequest {
 	const node = context.getNode();
 	const message = context.getNodeParameter('message', itemIndex) as string;
-	const title = context.getNodeParameter('title', itemIndex, '') as string;
-	const choicesText = context.getNodeParameter('choices', itemIndex, '') as string;
-	const reply = context.getNodeParameter('reply', itemIndex, false) as boolean;
-	const defaultAnswer = context.getNodeParameter('defaultAnswer', itemIndex, '') as string;
-	const expires = context.getNodeParameter('expires', itemIndex, '') as string;
 	const options = context.getNodeParameter('options', itemIndex, {}) as IDataObject;
+	const title = optionText(context, itemIndex, options, 'title', 'title');
+	const choicesText = optionText(context, itemIndex, options, 'choices');
+	const reply = options.reply === true;
+	const defaultAnswer = optionText(context, itemIndex, options, 'defaultAnswer');
+	const expires = optionText(context, itemIndex, options, 'expires');
 	const wait = waitSeconds(context, itemIndex);
 
 	if (typeof message !== 'string' || message.trim() === '') {
@@ -223,7 +244,7 @@ function askRequest(context: IExecuteFunctions, itemIndex: number): ChannelReque
 	if (choices.length === 0 && reply !== true) {
 		throw new NodeOperationError(node, 'The question needs answers to tap or a typed reply', {
 			itemIndex,
-			description: 'Fill in Answers (2 to 8, separated by commas), turn on Typed Reply, or both.',
+			description: 'Add Answers (2 to 8, separated by commas), Typed Reply, or both under Options.',
 		});
 	}
 	if (choices.length > 0 && (choices.length < 2 || choices.length > 8)) {
@@ -331,10 +352,11 @@ function jobStatusRequest(context: IExecuteFunctions, itemIndex: number): Channe
 			},
 		);
 	}
-	const log = context.getNodeParameter('log', itemIndex, '') as string;
+	const options = context.getNodeParameter('options', itemIndex, {}) as IDataObject;
+	const log = optionText(context, itemIndex, options, 'log', 'log');
 	const headers: IDataObject = {};
 	let body: string | undefined;
-	if (typeof log === 'string' && log !== '') {
+	if (log !== '') {
 		headers['Content-Type'] = 'text/plain; charset=utf-8';
 		body = log;
 	}
@@ -459,49 +481,11 @@ export class Anypush implements INodeType {
 				displayOptions: { show: { operation: ['sendMessage', 'askQuestion'] } },
 			},
 			{
-				displayName: 'Title',
-				name: 'title',
-				type: 'string',
+				displayName:
+					'A question needs answers to tap or a typed reply: add Answers, Typed Reply or both under Options',
+				name: 'askNotice',
+				type: 'notice',
 				default: '',
-				description: 'Optional title, at most 256 characters',
-				displayOptions: { show: { operation: ['sendMessage', 'askQuestion'] } },
-			},
-			{
-				displayName: 'Answers',
-				name: 'choices',
-				type: 'string',
-				default: '',
-				placeholder: 'e.g. Deploy, Hold',
-				description:
-					'Answers to tap, separated by commas: 2 to 8, each at most 32 characters. Leave empty and turn on Typed Reply for a written answer only.',
-				displayOptions: { show: { operation: ['askQuestion'] } },
-			},
-			{
-				displayName: 'Typed Reply',
-				name: 'reply',
-				type: 'boolean',
-				default: false,
-				description:
-					'Whether the person may type an answer, alone or beside the answers to tap. A typed reply is free text: do not run it as code.',
-				displayOptions: { show: { operation: ['askQuestion'] } },
-			},
-			{
-				displayName: 'Default Answer',
-				name: 'defaultAnswer',
-				type: 'string',
-				default: '',
-				description:
-					'One of the answers: it is the answer when the wait runs out or the question expires and nobody answered. Choose the safe one.',
-				displayOptions: { show: { operation: ['askQuestion'] } },
-			},
-			{
-				displayName: 'Expires After',
-				name: 'expires',
-				type: 'string',
-				default: '',
-				placeholder: 'e.g. 30m',
-				description:
-					'How long the question stays open, such as 30m or 2h. Empty means 24 hours; at most 7 days.',
 				displayOptions: { show: { operation: ['askQuestion'] } },
 			},
 			{
@@ -509,9 +493,10 @@ export class Anypush implements INodeType {
 				name: 'wait',
 				type: 'number',
 				typeOptions: { minValue: 0, maxValue: 900, numberPrecision: 0 },
+				required: true,
 				default: 60,
 				description:
-					'How long the node waits for the answer, 0 to 900. With 0 it returns at once with the message ID: read the answer later with Get Answer, or set a Callback in the options. A wait keeps the execution running, so mind your n8n plan\'s execution time limit.',
+					"How long the node waits for the answer, 0 to 900. With 0 it returns at once with the message ID: read the answer later with Get Answer, or set a Callback in the options. A wait keeps the execution running, so mind your n8n plan's execution time limit.",
 				displayOptions: { show: { operation: ['askQuestion'] } },
 			},
 			{
@@ -529,6 +514,7 @@ export class Anypush implements INodeType {
 				name: 'wait',
 				type: 'number',
 				typeOptions: { minValue: 0, maxValue: 900, numberPrecision: 0 },
+				required: true,
 				default: 0,
 				description:
 					'How long to hold the read for an answer that has not come yet, 0 to 900. With 0 it answers at once.',
@@ -543,6 +529,7 @@ export class Anypush implements INodeType {
 					{ name: 'Normal', value: 'normal' },
 					{ name: 'High', value: 'high' },
 				],
+				required: true,
 				default: 'normal',
 				description: 'How strongly the phone announces the notification',
 				displayOptions: { show: { operation: ['sendMessage'] } },
@@ -581,6 +568,13 @@ export class Anypush implements INodeType {
 							'Whether the phone rings, for what cannot wait. It rings where the channel allows it.',
 					},
 					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'Optional title, at most 256 characters',
+					},
+					{
 						displayName: 'URL',
 						name: 'url',
 						type: 'string',
@@ -599,6 +593,15 @@ export class Anypush implements INodeType {
 				displayOptions: { show: { operation: ['askQuestion'] } },
 				options: [
 					{
+						displayName: 'Answers',
+						name: 'choices',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. Deploy, Hold',
+						description:
+							'Answers to tap, separated by commas: 2 to 8, each at most 32 characters. Leave it out and add Typed Reply for a written answer only.',
+					},
+					{
 						displayName: 'Callback URL',
 						name: 'callback',
 						type: 'string',
@@ -608,11 +611,29 @@ export class Anypush implements INodeType {
 							"An https address that gets the question's outcome in a signed POST once it ends. Use it with Wait 0, for example the resume URL of a Wait node.",
 					},
 					{
+						displayName: 'Default Answer',
+						name: 'defaultAnswer',
+						type: 'string',
+						default: '',
+						description:
+							'One of the answers: it is the answer when the wait runs out or the question expires and nobody answered. Choose the safe one.',
+					},
+					{
+						displayName: 'Expires After',
+						name: 'expires',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. 30m',
+						description:
+							'How long the question stays open, such as 30m or 2h. Empty means 24 hours; at most 7 days.',
+					},
+					{
 						displayName: 'Idempotency Key',
 						name: 'idempotencyKey',
 						type: 'string',
 						default: '',
-						description: 'The same key within a day sends the question once: a retry waits on the same question',
+						description:
+							'The same key within a day sends the question once: a retry waits on the same question',
 					},
 					{
 						displayName: 'Picture',
@@ -638,6 +659,21 @@ export class Anypush implements INodeType {
 						default: false,
 						description: 'Whether the question is answered only in the app, signed in',
 					},
+					{
+						displayName: 'Title',
+						name: 'title',
+						type: 'string',
+						default: '',
+						description: 'Optional title, at most 256 characters',
+					},
+					{
+						displayName: 'Typed Reply',
+						name: 'reply',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether the person may type an answer, alone or beside the answers to tap. A typed reply is free text: do not run it as code.',
+					},
 				],
 			},
 			{
@@ -652,12 +688,37 @@ export class Anypush implements INodeType {
 				displayOptions: { show: { operation: ['reportJobStatus'] } },
 			},
 			{
-				displayName: 'Log Text',
-				name: 'log',
-				type: 'string',
-				typeOptions: { rows: 4 },
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add option',
+				default: {},
+				displayOptions: { show: { operation: ['reportJobStatus'] } },
+				options: [
+					{
+						displayName: 'Log Text',
+						name: 'log',
+						type: 'string',
+						typeOptions: { rows: 4 },
+						default: '',
+						description: "Optional end of the job's log, shown as the alert's text",
+					},
+				],
+			},
+			// Fields of versions before 0.3.0, kept hidden so that a saved workflow keeps its Title
+			// and Log Text: n8n drops a saved value whose field the node no longer has.
+			{
+				displayName: 'Legacy Title',
+				name: 'title',
+				type: 'hidden',
 				default: '',
-				description: "Optional end of the job's log, shown as the alert's text",
+				displayOptions: { show: { operation: ['sendMessage', 'askQuestion'] } },
+			},
+			{
+				displayName: 'Legacy Log Text',
+				name: 'log',
+				type: 'hidden',
+				default: '',
 				displayOptions: { show: { operation: ['reportJobStatus'] } },
 			},
 		],

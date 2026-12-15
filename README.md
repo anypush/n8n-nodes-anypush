@@ -51,8 +51,8 @@ Pushes a notification to the channel.
 | Field                     | Required | Notes                                                                                                                      |
 | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Message                   | yes      | 1 to 4096 characters                                                                                                       |
-| Title                     | no       | at most 256 characters                                                                                                     |
-| Priority                  | no       | Low, Normal (default) or High                                                                                              |
+| Priority                  | yes      | Low, Normal (default) or High                                                                                              |
+| Options > Title           | no       | at most 256 characters                                                                                                     |
 | Options > URL             | no       | http or https; opened when the notification is tapped                                                                      |
 | Options > Idempotency Key | no       | the same key on the same channel within a day sends once; anypush answers the first message again with `"duplicate": true` |
 | Options > Ring            | no       | the phone rings, where the channel allows it, for what cannot wait                                                         |
@@ -80,18 +80,18 @@ decided.
 | Field                     | Required | Notes                                                                                           |
 | ------------------------- | -------- | ----------------------------------------------------------------------------------------------- |
 | Message                   | yes      | the question, 1 to 4096 characters                                                              |
-| Title                     | no       | at most 256 characters                                                                          |
-| Answers                   | no\*     | 2 to 8 answers to tap, separated by commas, each at most 32 characters                          |
-| Typed Reply               | no\*     | the person may type an answer, alone or beside the answers to tap                               |
-| Default Answer            | no       | one of the answers: the answer when the wait runs out or the question expires and nobody answered |
-| Expires After             | no       | such as `30m` or `2h`; 24 hours when empty, at most 7 days                                      |
-| Wait (Seconds)            | no       | 0 to 900, default 60; with 0 the node returns at once                                           |
+| Wait (Seconds)            | yes      | 0 to 900, default 60; with 0 the node returns at once                                          |
+| Options > Answers         | no\*     | 2 to 8 answers to tap, separated by commas, each at most 32 characters                          |
+| Options > Typed Reply     | no\*     | the person may type an answer, alone or beside the answers to tap                               |
+| Options > Default Answer  | no       | one of the answers: the answer when the wait runs out or the question expires and nobody answered |
+| Options > Expires After   | no       | such as `30m` or `2h`; 24 hours when empty, at most 7 days                                      |
+| Options > Title           | no       | at most 256 characters                                                                          |
 | Options > Callback URL    | no       | an https address that gets the outcome in a signed POST once the question ends                  |
 | Options > Idempotency Key | no       | the same key within a day sends the question once; a retry waits on the same question           |
 | Options > Picture, Ring   | no       | as in Send Message                                                                              |
 | Options > Sensitive       | no       | answered only in the app, signed in                                                             |
 
-\* A question needs Answers, Typed Reply, or both.
+\* A question needs Answers, Typed Reply, or both: add them under Options.
 
 Output when someone answered:
 
@@ -123,10 +123,10 @@ Reports a job's exit status, as a shell prints it (`$?`), for example after a ba
 | Field       | Required | Notes                                               |
 | ----------- | -------- | --------------------------------------------------- |
 | Exit Status | yes      | 0 to 255                                            |
-| Log Text    | no       | the end of the job's log; shown as the alert's text |
+| Options > Log Text | no | the end of the job's log; shown as the alert's text |
 
 - `0` is a silent heartbeat: no notification. It restarts the channel's "tell me when this goes quiet" clock.
-- `1` to `255` is a high-priority alert, "Exited with status N", with the end of the log text as its text. anypush
+- `1` to `255` is a high-priority alert, "Exited with status N", with the end of the Log Text as its text. anypush
   sends at most one alert an hour per status.
 
 The request is `POST https://anypush.app/h/<token>/<status>` with the log text as a plain-text body. A check-in
